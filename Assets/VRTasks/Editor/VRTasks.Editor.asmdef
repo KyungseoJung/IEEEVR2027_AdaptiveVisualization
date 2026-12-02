@@ -1,0 +1,25 @@
+{
+    "name": "VRTasks.Editor",
+    "rootNamespace": "VRTasks.EditorTools",
+    "references": [
+        "VRTasks",
+        "Unity.Postprocessing.Runtime"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [
+        {
+            "name": "com.unity.postprocessing",
+            "expression": "3.0.0",
+            "define": "VRTASKS_PPV2"
+        }
+    ],
+    "noEngineReferences": false
+}
