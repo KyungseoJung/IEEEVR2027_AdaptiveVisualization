@@ -1,0 +1,21 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1045 &1
+EditorBuildSettings:
+  m_ObjectHideFlags: 0
+  serializedVersion: 2
+  m_Scenes:
+  - enabled: 1
+    path: Assets/VRTasks/Scenes/TaskB_PinSlider.unity
+    guid: 76d8f8c4e81f07e439d9bd35ae110d70
+  - enabled: 1
+    path: Assets/VRTasks/Scenes/TaskA_PegInsertion.unity
+    guid: 547353422651a4b40949b09c2dc1b696
+  - enabled: 1
+    path: Assets/VRTasks/Scenes/TaskC_ThreadedFastening.unity
+    guid: 49b702e0f9fb3ab40b871e4d427fc582
+  m_configObjects:
+    com.unity.input.settings.actions: {fileID: -944628639613478452, guid: 289c1b55c9541489481df5cc06664110, type: 3}
+    com.unity.xr.management.loader_settings: {fileID: 11400000, guid: a7cd287d2864d16438f63b3a12015748, type: 2}
+    com.unity.xr.openxr.settings4: {fileID: 11400000, guid: 4d3495876fbc7ec439c64da98dc92e17, type: 2}
+  m_UseUCBPForAssetBundles: 0
