@@ -410,7 +410,7 @@ namespace VRTasks
             // angle are within tolerance) and a faint bolt-axis extension to slide the nut along.
             m_NutGhost.Visible = true;
             m_NutGhost.Set(w.TransformPoint(m_P0 + m_A * (m_SStart + nutThickness / 2)), w.rotation * m_N0,
-                posOk && angOk ? new Color(0.3f, 0.9f, 0.5f, 0.45f) : new Color(0.55f, 0.85f, 1f, 0.38f));
+                posOk && angOk ? new Color(0.3f, 0.9f, 0.5f, 0.6f) : new Color(0.55f, 0.85f, 1f, 0.6f));
             m_BoltAxis.Visible = true;
             m_BoltAxis.Set(tip, tip + aW * 0.10f, new Color(1f, 1f, 1f, 0.55f), 0.0016f);
         }
