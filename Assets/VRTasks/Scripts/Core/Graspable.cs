@@ -25,6 +25,14 @@ namespace VRTasks
         [Tooltip("Seconds of tracking loss tolerated while holding.")]
         public float lostGrace = 0.3f;
 
+        [Header("Pinch grip (small objects)")]
+        [Tooltip("Grab only when thumb and the opposing finger press from opposite sides (no grab on a brush).")]
+        public bool requireOpposition;
+        [Tooltip("Hold the object at the thumb-finger pinch point instead of rigidly at the palm.")]
+        public bool anchorToPinch;
+        [Tooltip("Release when the thumb-finger aperture opens this much beyond the aperture at grab (m). 0 = off.")]
+        public float apertureRelease;
+
         public bool grabEnabled = true;
         public bool physicsWhenReleased = true;
         [Tooltip("If a hand is within 2 cm of any of these, this object will not be grabbed by that hand.")]
@@ -111,6 +119,7 @@ namespace VRTasks
                     if ((m & 1) == 0 || (m & 0b110) == 0) continue; // thumb + (index | middle)
                     if (s_Holding[h] != null && s_Holding[h] != this) continue;
                     if (Yields(h)) continue;
+                    if (requireOpposition && !Opposed(ht.hands[h], m)) continue;
                     int bits = CountBits(m);
                     if (bits > bestBits) { best = h; bestBits = bits; }
                 }
@@ -134,31 +143,86 @@ namespace VRTasks
                 Release();
                 return;
             }
-            Follow(hs.PalmPose);
+            if (apertureRelease > 0f && Aperture(hs) > m_GrabAperture + apertureRelease)
+            {
+                Release();
+                return;
+            }
+            Follow(Anchor(hs));
         }
 
-        void Follow(Pose palm)
+        float m_GrabAperture;
+
+        /// <summary>Thumb tip to the nearer of the index / middle tips (m).</summary>
+        static float Aperture(HandTracking.HandState s)
         {
-            var desired = new Pose(palm.position + palm.rotation * m_Offset.position, palm.rotation * m_Offset.rotation);
+            if (!s.valid[HJ.ThumbTip]) return 0f;
+            float a = float.PositiveInfinity;
+            if (s.valid[HJ.Tips[1]]) a = Mathf.Min(a, Vector3.Distance(s.pos[HJ.ThumbTip], s.pos[HJ.Tips[1]]));
+            if (s.valid[HJ.Tips[2]]) a = Mathf.Min(a, Vector3.Distance(s.pos[HJ.ThumbTip], s.pos[HJ.Tips[2]]));
+            return float.IsInfinity(a) ? 0f : a;
+        }
+
+        /// <summary>Thumb and a touching index/middle finger press on roughly opposite faces.</summary>
+        bool Opposed(HandTracking.HandState s, int mask)
+        {
+            Vector3 nt = OutwardAt(s.pos[HJ.ThumbTip]);
+            if (nt == Vector3.zero) return true; // fingertip inside the collider: clearly gripping
+            for (int f = 1; f <= 2; f++)
+            {
+                if ((mask & (1 << f)) == 0 || !s.valid[HJ.Tips[f]]) continue;
+                Vector3 nf = OutwardAt(s.pos[HJ.Tips[f]]);
+                if (nf == Vector3.zero || Vector3.Dot(nt, nf) < -0.2f) return true;
+            }
+            return false;
+        }
+
+        Vector3 OutwardAt(Vector3 p)
+        {
+            Vector3 best = Vector3.zero;
+            float bestD = float.PositiveInfinity;
+            foreach (var c in m_Colliders)
+            {
+                if (c == null || !c.enabled) continue;
+                Vector3 cp = c.ClosestPoint(p);
+                float d = (cp - p).sqrMagnitude;
+                if (d < bestD) { bestD = d; best = p - cp; }
+            }
+            return best.sqrMagnitude < 1e-10f ? Vector3.zero : best.normalized;
+        }
+
+        /// <summary>Hand frame the object is attached to: the palm, or the thumb-finger pinch point.</summary>
+        Pose Anchor(HandTracking.HandState s)
+        {
+            var palm = s.PalmPose;
+            if (!anchorToPinch || !s.valid[HJ.ThumbTip]) return palm;
+            int f = s.valid[HJ.Tips[1]] ? HJ.Tips[1] : s.valid[HJ.Tips[2]] ? HJ.Tips[2] : -1;
+            if (f < 0) return palm;
+            return new Pose((s.pos[HJ.ThumbTip] + s.pos[f]) * 0.5f, palm.rotation);
+        }
+
+        void Follow(Pose anchor)
+        {
+            var desired = new Pose(anchor.position + anchor.rotation * m_Offset.position, anchor.rotation * m_Offset.rotation);
             if (constraint != null) desired = constraint.Constrain(this, desired);
             transform.SetPositionAndRotation(desired.position, desired.rotation);
         }
 
-        /// <summary>Pose the object would take if it followed the grasping palm without constraint.</summary>
+        /// <summary>Pose the object would take if it followed the grasping hand without constraint.</summary>
         public Pose HandDrivenPose()
         {
             if (GrabHand < 0) return new Pose(transform.position, transform.rotation);
-            var palm = HandTracking.Instance.hands[GrabHand].PalmPose;
-            return new Pose(palm.position + palm.rotation * m_Offset.position, palm.rotation * m_Offset.rotation);
+            var a = Anchor(HandTracking.Instance.hands[GrabHand]);
+            return new Pose(a.position + a.rotation * m_Offset.position, a.rotation * m_Offset.rotation);
         }
 
         /// <summary>Re-anchor the hand-to-object offset to the current pose (call when a constraint changes).</summary>
         public void RebaseOffset()
         {
             if (GrabHand < 0) return;
-            var palm = HandTracking.Instance.hands[GrabHand].PalmPose;
-            var inv = Quaternion.Inverse(palm.rotation);
-            m_Offset = new Pose(inv * (transform.position - palm.position), inv * transform.rotation);
+            var a = Anchor(HandTracking.Instance.hands[GrabHand]);
+            var inv = Quaternion.Inverse(a.rotation);
+            m_Offset = new Pose(inv * (transform.position - a.position), inv * transform.rotation);
         }
 
         bool Yields(int hand)
@@ -177,6 +241,7 @@ namespace VRTasks
             GrabHand = hand;
             GrabTime = Time.time;
             m_LostTimer = 0f;
+            m_GrabAperture = Aperture(HandTracking.Instance.hands[hand]);
             RebaseOffset();
             if (m_Body)
             {

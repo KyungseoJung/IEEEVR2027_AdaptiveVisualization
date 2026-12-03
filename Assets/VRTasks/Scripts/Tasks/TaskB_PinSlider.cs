@@ -35,6 +35,8 @@ namespace VRTasks
             new TrialConfig { railAxis = RailAxis.Vertical,   pullDirection = PullDirection.TowardUser, pullDistance = 0.03f, targetDistance = 0.18f },
             new TrialConfig { railAxis = RailAxis.Vertical,   pullDirection = PullDirection.Right,      pullDistance = 0.04f, targetDistance = 0.24f },
         };
+        [Tooltip("Target = far end of the rail (end stop). Off: start + targetDistance.")]
+        public bool targetAtRailEnd = true;
         [Tooltip("Hand-to-object distance under which the Grasp phase (and its visualization) starts (m).")]
         public float graspZone = 0.07f;
         [Tooltip("Perpendicular hand drag that counts as a wrong-direction separation attempt (m).")]
@@ -51,7 +53,7 @@ namespace VRTasks
         Transform m_Slider, m_Pin;
         Graspable m_GSlider, m_GPin;
         Vector3 m_RailOrigin, m_RailDir;
-        float m_SMin, m_SMax, m_STarget;
+        float m_SMin, m_SMax, m_STarget, m_SStartPos;
         Vector3 m_PinAxis, m_PinBase;
         Quaternion m_PinRot, m_SliderRot;
         Vector3 m_PanelNormal; // toward participant
@@ -59,6 +61,7 @@ namespace VRTasks
         // State
         bool m_PinEngaged;
         bool m_PinCleared; // pin freed and released
+        bool m_FocusSlider;
         float m_PinPull;
         bool m_WrongActive;
         bool m_LockedAttemptActive;
@@ -81,6 +84,7 @@ namespace VRTasks
             m_Cfg = trials[index];
             m_PinEngaged = true;
             m_PinCleared = false;
+            m_FocusSlider = false;
             m_PinPull = 0f;
             m_WrongActive = m_LockedAttemptActive = false;
             m_TPinFirstGrab = m_TPinFreed = m_TSliderFirstGrab = -1f;
@@ -130,7 +134,8 @@ namespace VRTasks
                     new Vector3(end.x, end.y, 0.105f), Quaternion.identity, false);
                 Screw(world, railCenter + m_RailDir * sgn * (railHalf - 0.02f) + Vector3.back * 0.0075f, Vector3.back, 0.007f);
             }
-            m_STarget = Mathf.Clamp(start + m_Cfg.targetDistance, m_SMin, m_SMax);
+            m_SStartPos = start;
+            m_STarget = targetAtRailEnd ? m_SMax : Mathf.Clamp(start + m_Cfg.targetDistance, m_SMin, m_SMax);
 
             // Target plate on the panel behind the slider's goal position.
             Vector3 tgt = m_RailOrigin + m_RailDir * m_STarget;
@@ -270,7 +275,7 @@ namespace VRTasks
             HideGuides();
             CompleteTrial(new[]
             {
-                m_Cfg.railAxis.ToString(), m_Cfg.pullDirection.ToString(), F(m_Cfg.pullDistance), F(m_Cfg.targetDistance),
+                m_Cfg.railAxis.ToString(), m_Cfg.pullDirection.ToString(), F(m_Cfg.pullDistance), F(m_STarget - m_SStartPos),
                 F(m_Cfg.targetTolerance), F(sep, "F3"), m_WrongDir.ToString(), m_LockedAttempts.ToString(),
                 F(move, "F3"), F(err * 1000f, "F2"), F(TrialTime, "F3")
             });
@@ -349,60 +354,48 @@ namespace VRTasks
 
         protected override void TickTask()
         {
-            Graspable focus = m_PinCleared ? m_GSlider : m_GPin;
-            string target = m_PinCleared ? "slider" : "pin";
-            int activeHand;
+            // Target switches to the slider once the pin has been released and the fingers left it.
+            if (m_PinCleared && !m_FocusSlider && m_GPin.contactMask[0] == 0 && m_GPin.contactMask[1] == 0)
+                m_FocusSlider = true;
+            Graspable focus = m_FocusSlider ? m_GSlider : m_GPin;
+            string target = m_FocusSlider ? "slider" : "pin";
 
-            // Phase
-            if (Time.time < m_ReleaseFlashUntil)
-            {
-                SetPhase(Subtask.ReleaseLoad, target);
-                activeHand = -1;
-            }
-            else if (focus.IsGrabbed)
-            {
-                activeHand = focus.GrabHand;
-                if (Time.time - focus.GrabTime < 0.35f) SetPhase(Subtask.Grasp, target);
-                else if (focus == m_GPin && m_PinEngaged) SetPhase(Subtask.Disengage, target);
-                else SetPhase(Subtask.Move, target);
-            }
-            else
-            {
-                activeHand = NearestHand(focus, out float d);
-                SetPhase(activeHand >= 0 && d < graspZone ? Subtask.Grasp : Subtask.Reach, target);
-            }
+            int activeHand = Classify(focus, focus == m_GPin && m_PinEngaged, false, 0f, out Subtask sub);
+            SetPhase(sub, target);
+            Subtask viz = VizElement(sub);
 
-            // Hand visualization
-            for (int h = 0; h < 2; h++)
-            {
-                VizMode mode = VizMode.Normal;
-                int mask = 0;
-                if (h == activeHand)
-                {
-                    if (phase == Subtask.Grasp) { mode = VizMode.ContactHighlight; mask = focus.contactMask[h]; }
-                    else if (phase == Subtask.Move) mode = VizMode.Transparent;
-                }
-                SetHandViz(h, mode, mask);
-            }
+            // V1 / V2 hand representation.
+            ApplyHandViz(activeHand, sub, focus);
 
-            // Guides
+            // V3 guides
             HideGuides();
-            if (!Adaptive) return;
+            if (!V3) return;
             Transform w = world;
-            if (phase == Subtask.Disengage)
+            // ⑦ separation direction from Grasp completion: whenever the seated pin is held.
+            if (focus == m_GPin && m_PinEngaged && m_GPin.IsGrabbed)
             {
+                NoteViz("V3  Separation direction guide");
                 Vector3 head = w.TransformPoint(m_PinBase + m_PinAxis * m_PinPull);
                 Vector3 end = w.TransformPoint(m_PinBase + m_PinAxis * (m_Cfg.pullDistance + 0.03f));
-                Vector3 side = w.TransformDirection(Vector3.Cross(m_PinAxis, m_PanelNormal).sqrMagnitude > 0.1f
-                    ? Vector3.Cross(m_PinAxis, m_PanelNormal).normalized * 0.03f : Vector3.right * 0.03f);
+                // Offset the arrow sideways, on the side away from the gripping hand, so the hand
+                // does not cover it (it is also drawn on top of the hand).
+                Vector3 axisW = w.TransformDirection(m_PinAxis);
+                Vector3 palm = HandTracking.Instance.hands[m_GPin.GrabHand].PalmPose.position;
+                Vector3 away = Vector3.ProjectOnPlane(head - palm, axisW);
+                Vector3 basis = w.TransformDirection(Vector3.Cross(m_PinAxis, m_PanelNormal));
+                if (basis.sqrMagnitude < 0.1f) basis = away.sqrMagnitude > 1e-6f ? away : w.right;
+                else if (Vector3.Dot(basis, away) < 0f) basis = -basis;
+                Vector3 side = basis.normalized * 0.06f;
                 m_PullArrow.Visible = true;
                 m_PullArrow.Set(head + side, end + side, new Color(1f, 0.6f, 0.1f, 0.95f), 0.005f);
                 m_PullLabel.Visible = true;
                 float remain = Mathf.Max(0f, m_Cfg.pullDistance - m_PinPull) * 1000f;
-                m_PullLabel.Set(end + side * 1.8f, $"PULL {remain:F0} mm", new Color(1f, 0.7f, 0.2f));
+                m_PullLabel.Set(end + side * 1.5f, $"PULL {remain:F0} mm", new Color(1f, 0.7f, 0.2f));
             }
-            else if (phase == Subtask.Move && focus == m_GSlider)
+            // ③ movement range only for the constrained (rail) move; the freed pin gets none.
+            else if (viz == Subtask.Move && focus == m_GSlider && m_GSlider.IsGrabbed)
             {
+                NoteViz("V3  Movement direction / range guide");
                 Vector3 off = m_PanelNormal * 0.035f;
                 m_RangeLine.Visible = true;
                 m_RangeLine.Set(w.TransformPoint(m_RailOrigin + m_RailDir * m_SMin + off),

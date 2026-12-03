@@ -188,6 +188,48 @@ namespace VRTasks
         }
     }
 
+    /// <summary>
+    /// Translucent copy of an object's meshes shown at a target pose (V3 precision alignment).
+    /// The material should be a private instance (its color is changed per frame).
+    /// </summary>
+    public class GuideGhost : GuideBase
+    {
+        readonly Material m_Mat;
+        public readonly System.Collections.Generic.List<Mesh> Meshes = new System.Collections.Generic.List<Mesh>();
+
+        public GuideGhost(string name, Transform parent, Material mat, Transform source) : base(name, parent)
+        {
+            m_Mat = mat;
+            foreach (var mf in source.GetComponentsInChildren<MeshFilter>())
+            {
+                if (!mf.sharedMesh) continue;
+                var mesh = Object.Instantiate(mf.sharedMesh);
+                var cols = new Color[mesh.vertexCount];
+                for (int i = 0; i < cols.Length; i++) cols[i] = Color.white;
+                mesh.colors = cols;
+                Meshes.Add(mesh);
+
+                Matrix4x4 rel = source.worldToLocalMatrix * mf.transform.localToWorldMatrix;
+                var go = new GameObject(mf.name);
+                go.transform.SetParent(m_Go.transform, false);
+                go.transform.localPosition = rel.GetColumn(3);
+                go.transform.localRotation = rel.rotation;
+                go.transform.localScale = rel.lossyScale;
+                go.AddComponent<MeshFilter>().sharedMesh = mesh;
+                var r = go.AddComponent<MeshRenderer>();
+                r.sharedMaterial = m_Mat;
+                r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                r.receiveShadows = false;
+            }
+        }
+
+        public void Set(Vector3 position, Quaternion rotation, Color c)
+        {
+            m_Go.transform.SetPositionAndRotation(position, rotation);
+            m_Mat.color = c;
+        }
+    }
+
     /// <summary>World-space text that faces the main camera.</summary>
     public class GuideLabel : GuideBase
     {
@@ -197,7 +239,11 @@ namespace VRTasks
             m_Text = m_Go.AddComponent<TextMesh>();
             var font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
             m_Text.font = font;
-            m_Go.GetComponent<MeshRenderer>().sharedMaterial = font.material;
+            // Own copy of the font material drawn on top of everything (hands included), like the line guides.
+            var mat = new Material(font.material);
+            mat.SetFloat("unity_GUIZTestMode", (float)UnityEngine.Rendering.CompareFunction.Always);
+            mat.renderQueue = 3150;
+            m_Go.GetComponent<MeshRenderer>().sharedMaterial = mat;
             m_Text.fontSize = 64;
             m_Text.characterSize = charSize;
             m_Text.anchor = TextAnchor.MiddleCenter;
@@ -208,7 +254,13 @@ namespace VRTasks
         {
             m_Go.transform.position = pos;
             var cam = Camera.main;
-            if (cam) m_Go.transform.rotation = Quaternion.LookRotation(pos - cam.transform.position, Vector3.up);
+            // Parallel to the view plane and upright (no roll), so the text reads straight, not skewed.
+            if (cam)
+            {
+                Vector3 f = cam.transform.forward;
+                Vector3 up = Vector3.ProjectOnPlane(Vector3.up, f);
+                m_Go.transform.rotation = Quaternion.LookRotation(f, up.sqrMagnitude > 1e-4f ? up : cam.transform.up);
+            }
             if (m_Text.text != text) m_Text.text = text;
             m_Text.color = c;
         }

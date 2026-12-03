@@ -21,7 +21,7 @@ MonoBehaviour:
     value: 1
   intensity:
     overrideState: 1
-    value: 0.55
+    value: 0.3
   color:
     overrideState: 0
     value: {r: 0, g: 0, b: 0, a: 1}
@@ -79,7 +79,7 @@ MonoBehaviour:
     value: {x: 0.5, y: 0.5}
   intensity:
     overrideState: 1
-    value: 0.18
+    value: 0.06
   smoothness:
     overrideState: 0
     value: 0.2
@@ -131,7 +131,7 @@ MonoBehaviour:
     value: 1
   intensity:
     overrideState: 1
-    value: 0.6
+    value: 0.5
   threshold:
     overrideState: 1
     value: 1.1
@@ -185,7 +185,7 @@ MonoBehaviour:
     defaultState: 1
   tonemapper:
     overrideState: 1
-    value: 2
+    value: 1
   toneCurveToeStrength:
     overrideState: 0
     value: 0
@@ -225,16 +225,16 @@ MonoBehaviour:
     value: 0
   saturation:
     overrideState: 1
-    value: 5
+    value: 6
   brightness:
     overrideState: 0
     value: 0
   postExposure:
     overrideState: 1
-    value: 0.45
+    value: 0.55
   contrast:
-    overrideState: 0
-    value: 0
+    overrideState: 1
+    value: -4
   mixerRedOutRedIn:
     overrideState: 0
     value: 100

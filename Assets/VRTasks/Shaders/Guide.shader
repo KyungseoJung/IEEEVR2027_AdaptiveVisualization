@@ -5,13 +5,14 @@ Shader "TaskViz/Guide"
     {
         _Color ("Tint", Color) = (1, 1, 1, 1)
         [Enum(UnityEngine.Rendering.CompareFunction)] _ZTest ("ZTest", Float) = 8
+        [Enum(UnityEngine.Rendering.CullMode)] _Cull ("Cull", Float) = 0
     }
     SubShader
     {
         Tags { "Queue"="Transparent+100" "RenderType"="Transparent" "IgnoreProjector"="True" }
         Pass
         {
-            Cull Off
+            Cull [_Cull]
             ZWrite Off
             ZTest [_ZTest]
             Blend SrcAlpha OneMinusSrcAlpha

@@ -78,7 +78,7 @@ namespace VRTasks.EditorTools
             // Rig
             Vector3 deskOrigin = new Vector3((stationIndex - 1) * StationSpacing, DeskTop, -0.05f);
             var rig = new GameObject("XR Rig");
-            rig.transform.position = new Vector3(deskOrigin.x, 0f, deskOrigin.z - 0.38f);
+            rig.transform.position = new Vector3(deskOrigin.x, 0f, deskOrigin.z - 0.48f);
             var offset = new GameObject("Camera Offset");
             offset.transform.SetParent(rig.transform, false);
             var camGo = new GameObject("Main Camera");
@@ -90,7 +90,7 @@ namespace VRTasks.EditorTools
             cam.nearClipPlane = 0.01f;
             cam.farClipPlane = 50f;
             cam.clearFlags = CameraClearFlags.SolidColor;
-            cam.backgroundColor = new Color(0.2f, 0.21f, 0.23f);
+            cam.backgroundColor = new Color(0.78f, 0.80f, 0.83f);
             camGo.AddComponent<AudioListener>();
             SetupPostProcessing(camGo);
 
@@ -107,6 +107,10 @@ namespace VRTasks.EditorTools
                 hv.side = (HandSide)i;
                 hv.surfaceShader = surface;
                 hv.outlineShader = outline;
+                hv.skinShader = AssetDatabase.LoadAssetAtPath<Shader>(ShaderDir + "/HandSkin.shader");
+                hv.skinnedHandPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(
+                    $"Assets/Samples/XR Hands/1.7.3/HandVisualizer/Prefabs/{(i == 0 ? "Left" : "Right")} Hand Tracking.prefab");
+                if (!hv.skinnedHandPrefab) Debug.LogWarning("[VRTasks] XR Hands sample hand prefab not found; using the procedural hand.");
                 hands[i] = hv;
             }
 
@@ -180,25 +184,9 @@ namespace VRTasks.EditorTools
             accentMat.SetColor("_EmissionColor", accent * 0.35f);
             accentMat = SaveMat(accentMat, "Accent_" + id);
             Box(st, "AccentStripe", new Vector3(0, ph + 0.012f, pz - 0.028f), new Vector3(1.72f, 0.025f, 0.006f), 0.002f, accentMat, 1f, false);
-            var plate = Box(st, "LabelPlate", new Vector3(0, 1.22f, pz - 0.03f), new Vector3(0.62f, 0.12f, 0.008f), 0.004f,
-                Tint(p.plastic, new Color(0.12f, 0.12f, 0.13f), 0.6f), 1f, false);
-            Label(plate.transform.parent, $"TASK {id}", new Vector3(0, 1.245f, pz - 0.036f), 0.0075f, accent);
-            Label(plate.transform.parent, title, new Vector3(0, 1.195f, pz - 0.036f), 0.0032f, new Color(0.9f, 0.9f, 0.9f));
+            // No task title in the scene: the task name is added in video editing.
 
-            // Props from Workplace Tools, kept off the task area.
-            if (p.deskProps != null && p.deskProps.Length > 0)
-            {
-                var spots = new[] { (new Vector3(-0.56f, DeskTop, 0.24f), 30f), (new Vector3(0.57f, DeskTop, 0.22f), -20f) };
-                for (int k = 0; k < spots.Length; k++)
-                {
-                    var prefab = p.deskProps[(index * 2 + k) % p.deskProps.Length];
-                    if (!prefab) continue;
-                    var go = (GameObject)PrefabUtility.InstantiatePrefab(prefab, st);
-                    float len = prefab.name.Contains("Hammer") ? 0.3f : prefab.name.Contains("Pipe") ? 0.3f : 0.2f;
-                    PropFitter.Fit(go.transform, st, spots[k].Item1, Vector3.up, len, PropFitter.Axis.Thinnest, false, spots[k].Item2);
-                    foreach (var c in go.GetComponentsInChildren<Collider>()) Object.DestroyImmediate(c);
-                }
-            }
+            // No decorative props on the desk: only the task apparatus.
 
             // Reflection probe so metals reflect the booth.
             var probeGo = new GameObject("ReflectionProbe");
@@ -259,16 +247,24 @@ namespace VRTasks.EditorTools
         {
             var light = new GameObject("Key Light").AddComponent<Light>();
             light.type = LightType.Directional;
-            light.intensity = 0.9f;
-            light.color = new Color(1f, 0.97f, 0.92f);
+            // Bright, airy office lighting: strong soft key light, light shadows, high ambient.
+            light.intensity = 1.2f;
+            light.color = new Color(1f, 0.98f, 0.95f);
             light.shadows = LightShadows.Soft;
-            light.shadowStrength = 0.7f;
+            light.shadowStrength = 0.45f;
             light.transform.rotation = Quaternion.Euler(62f, 18f, 0f);
 
+            var fill = new GameObject("Fill Light").AddComponent<Light>();
+            fill.type = LightType.Directional;
+            fill.intensity = 0.35f;
+            fill.color = new Color(0.92f, 0.95f, 1f);
+            fill.shadows = LightShadows.None;
+            fill.transform.rotation = Quaternion.Euler(35f, 200f, 0f); // from behind the participant
+
             RenderSettings.ambientMode = AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor = new Color(0.62f, 0.63f, 0.66f);
-            RenderSettings.ambientEquatorColor = new Color(0.45f, 0.44f, 0.43f);
-            RenderSettings.ambientGroundColor = new Color(0.25f, 0.24f, 0.23f);
+            RenderSettings.ambientSkyColor = new Color(0.86f, 0.87f, 0.90f);
+            RenderSettings.ambientEquatorColor = new Color(0.72f, 0.71f, 0.69f);
+            RenderSettings.ambientGroundColor = new Color(0.48f, 0.47f, 0.45f);
             RenderSettings.skybox = null;
             RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom;
 
@@ -298,27 +294,25 @@ namespace VRTasks.EditorTools
             {
                 profile = ScriptableObject.CreateInstance<PostProcessProfile>();
                 AssetDatabase.CreateAsset(profile, profPath);
-
-                var ao = profile.AddSettings<AmbientOcclusion>();
-                ao.mode.Override(AmbientOcclusionMode.MultiScaleVolumetricObscurance);
-                ao.intensity.Override(0.55f);
-                var cg = profile.AddSettings<ColorGrading>();
-                cg.tonemapper.Override(Tonemapper.ACES);
-                cg.postExposure.Override(0.45f);
-                cg.saturation.Override(5f);
-                var bloom = profile.AddSettings<Bloom>();
-                bloom.intensity.Override(0.6f);
-                bloom.threshold.Override(1.1f);
-                var vig = profile.AddSettings<Vignette>();
-                vig.intensity.Override(0.18f);
-                foreach (var s in profile.settings)
-                {
-                    s.hideFlags = HideFlags.HideInInspector | HideFlags.HideInHierarchy;
-                    AssetDatabase.AddObjectToAsset(s, profile);
-                }
-                EditorUtility.SetDirty(profile);
-                AssetDatabase.SaveAssets();
             }
+
+            // Values are (re)applied on every build so an existing profile picks up changes.
+            // Bright look: neutral tonemapping, higher exposure, light AO, almost no vignette.
+            var ao = PPSetting<AmbientOcclusion>(profile);
+            ao.mode.Override(AmbientOcclusionMode.MultiScaleVolumetricObscurance);
+            ao.intensity.Override(0.3f);
+            var cg = PPSetting<ColorGrading>(profile);
+            cg.tonemapper.Override(Tonemapper.Neutral);
+            cg.postExposure.Override(0.55f);
+            cg.saturation.Override(6f);
+            cg.contrast.Override(-4f);
+            var bloom = PPSetting<Bloom>(profile);
+            bloom.intensity.Override(0.5f);
+            bloom.threshold.Override(1.1f);
+            var vig = PPSetting<Vignette>(profile);
+            vig.intensity.Override(0.06f);
+            EditorUtility.SetDirty(profile);
+            AssetDatabase.SaveAssets();
 
             var volGo = new GameObject("PostProcess Volume") { layer = layer };
             var vol = volGo.AddComponent<PostProcessVolume>();
@@ -329,6 +323,17 @@ namespace VRTasks.EditorTools
             Debug.Log("[VRTasks] Post Processing package not compiled yet; rebuild the scene after it imports.");
 #endif
         }
+
+#if VRTASKS_PPV2
+        static TS PPSetting<TS>(PostProcessProfile profile) where TS : PostProcessEffectSettings
+        {
+            if (profile.TryGetSettings(out TS s)) return s;
+            s = profile.AddSettings<TS>();
+            s.hideFlags = HideFlags.HideInInspector | HideFlags.HideInHierarchy;
+            AssetDatabase.AddObjectToAsset(s, profile);
+            return s;
+        }
+#endif
 
         static int EnsureLayer(string name)
         {
@@ -368,13 +373,17 @@ namespace VRTasks.EditorTools
         {
             string path = PaletteDir + "/CeilingLight.mat";
             var m = AssetDatabase.LoadAssetAtPath<Material>(path);
-            if (m) return m;
-            Directory.CreateDirectory(PaletteDir);
-            m = new Material(Shader.Find("Standard")) { color = Color.white };
+            bool isNew = !m;
+            if (isNew)
+            {
+                Directory.CreateDirectory(PaletteDir);
+                m = new Material(Shader.Find("Standard")) { color = Color.white };
+            }
             m.EnableKeyword("_EMISSION");
-            m.SetColor("_EmissionColor", new Color(1f, 0.98f, 0.94f) * 1.6f);
+            m.SetColor("_EmissionColor", new Color(1f, 0.98f, 0.94f) * 2.2f);
             m.globalIlluminationFlags = MaterialGlobalIlluminationFlags.None;
-            AssetDatabase.CreateAsset(m, path);
+            if (isNew) AssetDatabase.CreateAsset(m, path);
+            else EditorUtility.SetDirty(m);
             return m;
         }
 

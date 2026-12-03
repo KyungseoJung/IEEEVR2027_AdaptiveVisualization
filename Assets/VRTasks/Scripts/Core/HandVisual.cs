@@ -9,7 +9,8 @@ namespace VRTasks
         Normal,           // opaque hand
         ContactHighlight, // contacting fingers colored + outlined
         Transparent,      // whole hand semi-transparent
-        Partial           // only fingertips of contacting fingers shown, rest ghosted
+        Partial,          // only the contacting fingers shown, rest ghosted
+        Hidden            // whole hand invisible
     }
 
     /// <summary>
@@ -52,6 +53,7 @@ namespace VRTasks
         GameObject m_Root;
         VizMode m_Mode = VizMode.Normal;
         int m_Mask;
+        bool m_Highlight;
 
         static readonly int ColorId = Shader.PropertyToID("_Color");
         static readonly int EmissionId = Shader.PropertyToID("_Emission");
@@ -61,13 +63,141 @@ namespace VRTasks
         public VizMode Mode => m_Mode;
 
         /// <summary>contactMask: bit f set = finger f (0 thumb .. 4 little).</summary>
-        public void SetAppearance(VizMode mode, int contactMask)
+        public void SetAppearance(VizMode mode, int contactMask) =>
+            SetAppearance(mode == VizMode.ContactHighlight ? VizMode.Normal : mode, contactMask, mode == VizMode.ContactHighlight);
+
+        /// <summary>
+        /// mode sets the hand representation (V1); highlight overlays color + outline on the
+        /// contacting fingers (V2) on top of any mode.
+        /// </summary>
+        public void SetAppearance(VizMode mode, int contactMask, bool highlight) =>
+            SetAppearance(mode, contactMask, highlight, highlightColor, outlineColor);
+
+        /// <summary>Same, with a custom highlight / outline tint (e.g. V4 input level).</summary>
+        public void SetAppearance(VizMode mode, int contactMask, bool highlight, Color tint, Color outlineTint)
         {
             m_Mode = mode;
             m_Mask = contactMask;
+            m_Highlight = highlight;
+            m_TgtHL = tint;
+            m_TgtOL = outlineTint;
         }
 
-        void Awake() => Build();
+        Color m_TgtHL, m_TgtOL, m_CurHL, m_CurOL;
+
+        void UpdateTint(float k)
+        {
+            m_CurHL = Color.Lerp(m_CurHL, m_TgtHL, k);
+            m_CurOL = Color.Lerp(m_CurOL, m_TgtOL, k);
+        }
+
+        /// <summary>Target alpha of finger group g (0..4, 5 palm) for the current mode.</summary>
+        float GroupAlpha(int g)
+        {
+            switch (m_Mode)
+            {
+                case VizMode.Transparent: return transparentAlpha;
+                case VizMode.Hidden: return 0f;
+                case VizMode.Partial:
+                    int pm = m_Mask != 0 ? m_Mask : 0b11;
+                    return g < 5 && (pm & (1 << g)) != 0 ? 0.95f : partialGhostAlpha;
+                default: return 1f;
+            }
+        }
+
+        float GroupHighlight(int g) => m_Highlight && g < 5 && (m_Mask & (1 << g)) != 0 ? 1f : 0f;
+
+        [Header("Skinned hand (default hand model)")]
+        [Tooltip("XR Hands sample 'Left/Right Hand Tracking' prefab. When set, it replaces the procedural hand.")]
+        public GameObject skinnedHandPrefab;
+        public Shader skinShader;
+
+        SkinnedMeshRenderer m_Skin;
+        Material m_SkinMat;
+        readonly float[] m_AB = new float[6], m_AT = new float[6], m_HB = new float[6], m_HT = new float[6];
+        static readonly int SkinColorId = Shader.PropertyToID("_SkinColor"), HLColorId = Shader.PropertyToID("_HLColor"),
+            OutlineId = Shader.PropertyToID("_OutlineColor"), OutlineWidthId = Shader.PropertyToID("_OutlineWidth"),
+            AB0 = Shader.PropertyToID("_AB0"), AB1 = Shader.PropertyToID("_AB1"), AT0 = Shader.PropertyToID("_AT0"), AT1 = Shader.PropertyToID("_AT1"),
+            HB0 = Shader.PropertyToID("_HB0"), HB1 = Shader.PropertyToID("_HB1"), HT0 = Shader.PropertyToID("_HT0"), HT1 = Shader.PropertyToID("_HT1");
+
+        void Awake()
+        {
+            m_TgtHL = m_CurHL = highlightColor;
+            m_TgtOL = m_CurOL = outlineColor;
+            if (skinnedHandPrefab && skinShader && BuildSkin()) return;
+            Build();
+        }
+
+        bool BuildSkin()
+        {
+            // The sample prefab drives its skeleton in XR-origin space, so it lives directly under the rig.
+            var parent = transform.parent ? transform.parent : transform;
+            var go = Instantiate(skinnedHandPrefab, parent, false);
+            go.name = side + " Hand (Skinned)";
+            m_Skin = go.GetComponentInChildren<SkinnedMeshRenderer>(true);
+            if (!m_Skin || !m_Skin.sharedMesh) { Destroy(go); return false; }
+
+            // Tag every vertex with its finger group and fingertip weight from the skin weights.
+            var bones = m_Skin.bones;
+            var group = new int[bones.Length];
+            var tip = new bool[bones.Length];
+            for (int b = 0; b < bones.Length; b++)
+            {
+                string n = bones[b] ? bones[b].name : "";
+                group[b] = n.Contains("Thumb") ? 0 : n.Contains("Index") ? 1 : n.Contains("Middle") ? 2 :
+                           n.Contains("Ring") ? 3 : n.Contains("Little") ? 4 : 5;
+                if (group[b] != 0 && n.Contains("Metacarpal")) group[b] = 5;
+                tip[b] = n.Contains("Distal") || n.Contains("Tip");
+            }
+            var mesh = Instantiate(m_Skin.sharedMesh);
+            var bw = mesh.boneWeights;
+            var tags = new List<Vector2>(mesh.vertexCount);
+            for (int v = 0; v < mesh.vertexCount; v++)
+            {
+                if (v >= bw.Length) { tags.Add(new Vector2(5, 0)); continue; }
+                var w = bw[v];
+                float t = 0f;
+                if (w.boneIndex0 < tip.Length && tip[w.boneIndex0]) t += w.weight0;
+                if (w.boneIndex1 < tip.Length && tip[w.boneIndex1]) t += w.weight1;
+                if (w.boneIndex2 < tip.Length && tip[w.boneIndex2]) t += w.weight2;
+                if (w.boneIndex3 < tip.Length && tip[w.boneIndex3]) t += w.weight3;
+                int g = w.boneIndex0 < group.Length ? group[w.boneIndex0] : 5;
+                tags.Add(new Vector2(g, g < 5 ? t : 0f));
+            }
+            mesh.SetUVs(2, tags);
+            m_Skin.sharedMesh = mesh;
+
+            m_SkinMat = new Material(skinShader);
+            m_SkinMat.SetColor(SkinColorId, skinColor);
+            m_SkinMat.SetColor(HLColorId, highlightColor);
+            m_SkinMat.SetColor(OutlineId, outlineColor);
+            m_SkinMat.SetFloat(OutlineWidthId, outlineWidth);
+            var mats = new Material[m_Skin.sharedMaterials.Length > 0 ? m_Skin.sharedMaterials.Length : 1];
+            for (int i = 0; i < mats.Length; i++) mats[i] = m_SkinMat;
+            m_Skin.sharedMaterials = mats;
+            m_Skin.shadowCastingMode = ShadowCastingMode.Off;
+            for (int g = 0; g < 6; g++) { m_AB[g] = m_AT[g] = 1f; m_HB[g] = m_HT[g] = 0f; }
+            return true;
+        }
+
+        void UpdateSkin()
+        {
+            float k = 1f - Mathf.Exp(-fadeSpeed * Time.deltaTime);
+            UpdateTint(k);
+            m_SkinMat.SetColor(HLColorId, m_CurHL);
+            m_SkinMat.SetColor(OutlineId, m_CurOL);
+            for (int g = 0; g < 6; g++)
+            {
+                float ab = GroupAlpha(g), at = ab;
+                float hb = GroupHighlight(g), ht = hb;
+                m_AB[g] = Mathf.Lerp(m_AB[g], ab, k); m_AT[g] = Mathf.Lerp(m_AT[g], at, k);
+                m_HB[g] = Mathf.Lerp(m_HB[g], hb, k); m_HT[g] = Mathf.Lerp(m_HT[g], ht, k);
+            }
+            m_SkinMat.SetVector(AB0, new Vector4(m_AB[0], m_AB[1], m_AB[2], m_AB[3])); m_SkinMat.SetVector(AB1, new Vector4(m_AB[4], m_AB[5]));
+            m_SkinMat.SetVector(AT0, new Vector4(m_AT[0], m_AT[1], m_AT[2], m_AT[3])); m_SkinMat.SetVector(AT1, new Vector4(m_AT[4], m_AT[5]));
+            m_SkinMat.SetVector(HB0, new Vector4(m_HB[0], m_HB[1], m_HB[2], m_HB[3])); m_SkinMat.SetVector(HB1, new Vector4(m_HB[4], m_HB[5]));
+            m_SkinMat.SetVector(HT0, new Vector4(m_HT[0], m_HT[1], m_HT[2], m_HT[3])); m_SkinMat.SetVector(HT1, new Vector4(m_HT[4], m_HT[5]));
+        }
 
         void Build()
         {
@@ -161,6 +291,7 @@ namespace VRTasks
 
         void LateUpdate()
         {
+            if (m_Skin) { UpdateSkin(); return; }
             var ht = HandTracking.Instance;
             var s = ht != null ? ht.hands[(int)side] : null;
             bool vis = s != null && s.tracked;
@@ -168,7 +299,7 @@ namespace VRTasks
             if (!vis) return;
 
             float k = 1f - Mathf.Exp(-fadeSpeed * Time.deltaTime);
-            int partialMask = m_Mask != 0 ? m_Mask : 0b11; // default: thumb + index
+            UpdateTint(k);
 
             foreach (var p in m_Pieces)
             {
@@ -199,21 +330,8 @@ namespace VRTasks
                 }
 
                 // Appearance target
-                bool inMask = p.finger < 5 && (m_Mask & (1 << p.finger)) != 0;
-                switch (m_Mode)
-                {
-                    case VizMode.ContactHighlight:
-                        p.tgtAlpha = 1f; p.tgtHl = inMask ? 1f : 0f; break;
-                    case VizMode.Transparent:
-                        p.tgtAlpha = transparentAlpha; p.tgtHl = 0f; break;
-                    case VizMode.Partial:
-                        bool show = p.tip && p.finger < 5 && (partialMask & (1 << p.finger)) != 0;
-                        p.tgtAlpha = show ? 0.95f : partialGhostAlpha;
-                        p.tgtHl = show ? 1f : 0f;
-                        break;
-                    default:
-                        p.tgtAlpha = 1f; p.tgtHl = 0f; break;
-                }
+                p.tgtAlpha = GroupAlpha(p.finger);
+                p.tgtHl = GroupHighlight(p.finger);
                 p.alpha = Mathf.Lerp(p.alpha, p.tgtAlpha, k);
                 p.hl = Mathf.Lerp(p.hl, p.tgtHl, k);
 
@@ -221,15 +339,15 @@ namespace VRTasks
                 p.r.enabled = visible;
                 if (!visible) continue;
 
-                var c = Color.Lerp(skinColor, highlightColor, p.hl);
+                var c = Color.Lerp(skinColor, m_CurHL, p.hl);
                 c.a = p.alpha;
                 p.surf.SetColor(ColorId, c);
-                p.surf.SetColor(EmissionId, highlightColor * (0.35f * p.hl));
+                p.surf.SetColor(EmissionId, m_CurHL * (0.35f * p.hl));
 
                 bool wantOutline = p.hl > 0.3f && !p.palmBox;
                 if (wantOutline)
                 {
-                    var oc = outlineColor;
+                    var oc = m_CurOL;
                     oc.a = p.alpha * p.hl;
                     p.outline.SetColor(OutlineColorId, oc);
                 }

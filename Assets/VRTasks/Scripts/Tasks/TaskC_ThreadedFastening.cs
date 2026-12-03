@@ -27,6 +27,10 @@ namespace VRTasks
         }
 
         [Header("Task C")]
+        [Tooltip("Scales every trial's pressureThreshold (extra twist needed after seating).")]
+        public float pressureMultiplier = 2f;
+        float PressureThreshold => m_Cfg.pressureThreshold * pressureMultiplier;
+
         public List<TrialConfig> trials = new List<TrialConfig>
         {
             new TrialConfig { nutRadius = 0.028f, alignTolerance = 0.006f, angleTolerance = 15f, direction = TightenDirection.Clockwise, requiredTurns = 2f, pressureThreshold = 45f },
@@ -75,6 +79,7 @@ namespace VRTasks
         float m_AlignPos, m_AlignAng;
         double m_ForearmDevSum; int m_ForearmDevN;
         float m_ReleaseFlashUntil;
+        float m_PrevPressure;
 
         // live (local)
         Vector3 m_LiveCenter, m_LiveAxis;
@@ -85,9 +90,10 @@ namespace VRTasks
         GuideArc m_TurnArc;
         GuideGauge m_PressureGauge;
         GuideLabel m_Label;
+        GuideGhost m_NutGhost;
 
         protected override string HudExtra =>
-            $"\nstate {m_State}  turns {Mathf.Max(0f, m_Tighten) / 360f:F2}/{m_Cfg.requiredTurns:F1}  wrong {m_WrongDir}  input {m_Pressure:F0}/{m_Cfg.pressureThreshold:F0}";
+            $"\nstate {m_State}  turns {Mathf.Max(0f, m_Tighten) / 360f:F2}/{m_Cfg.requiredTurns:F1}  wrong {m_WrongDir}  input {m_Pressure:F0}/{PressureThreshold:F0}";
 
         protected override void BuildTrial(int index)
         {
@@ -102,6 +108,7 @@ namespace VRTasks
             m_TAlignStart = m_TEngaged = m_TSeated = m_TFastened = -1f;
             m_ForearmDevSum = 0; m_ForearmDevN = 0;
             m_ReleaseFlashUntil = 0f;
+            m_PrevPressure = 0f;
             m_Sign = m_Cfg.direction == TightenDirection.Clockwise ? 1f : -1f;
 
             Material powder = Finish(new Color(0.86f, 0.87f, 0.88f), 0.35f);
@@ -161,6 +168,7 @@ namespace VRTasks
             m_TurnArc = NewArc("TurnArc");
             m_PressureGauge = NewGauge("PressureGauge");
             m_Label = NewLabel("Label");
+            m_NutGhost = NewGhost("NutTargetPose", m_Nut);
             HideGuides();
         }
 
@@ -186,6 +194,7 @@ namespace VRTasks
         {
             m_BoltAxis.Visible = m_NutAxis.Visible = m_RadialLine.Visible = m_TipRing.Visible = false;
             m_TurnArc.Visible = m_PressureGauge.Visible = m_Label.Visible = false;
+            m_NutGhost.Visible = false;
         }
 
         // ---------------------------------------------------------------- events
@@ -214,7 +223,7 @@ namespace VRTasks
                 CompleteTrial(new[]
                 {
                     F(m_Cfg.nutRadius), F(m_Cfg.alignTolerance), F(m_Cfg.angleTolerance, "F1"), m_Cfg.direction.ToString(),
-                    F(m_Cfg.requiredTurns, "F2"), F(m_Cfg.pressureThreshold, "F0"), F(alignTime, "F3"), F(m_AlignPos * 1000f, "F2"),
+                    F(m_Cfg.requiredTurns, "F2"), F(PressureThreshold, "F0"), F(alignTime, "F3"), F(m_AlignPos * 1000f, "F2"),
                     F(m_AlignAng, "F2"), F(turnTime, "F3"), m_WrongDir.ToString(), F(pressTime, "F3"), F(dev, "F1"), "1", F(TrialTime, "F3")
                 });
             }
@@ -337,7 +346,7 @@ namespace VRTasks
                     if (!t.m_Fastened)
                     {
                         t.m_Pressure = Mathf.Max(0f, t.m_Pressure + tightenDelta);
-                        if (t.m_Pressure >= t.m_Cfg.pressureThreshold)
+                        if (t.m_Pressure >= t.PressureThreshold)
                         {
                             t.m_Fastened = true;
                             t.m_TFastened = Time.time;
@@ -361,48 +370,26 @@ namespace VRTasks
 
         protected override void TickTask()
         {
-            int activeHand;
-            if (Time.time < m_ReleaseFlashUntil) { SetPhase(Subtask.ReleaseLoad, "nut"); activeHand = -1; }
-            else if (m_GNut.IsGrabbed)
-            {
-                activeHand = m_GNut.GrabHand;
-                if (Time.time - m_GNut.GrabTime < 0.35f) SetPhase(Subtask.Grasp, "nut");
-                else if (m_State == NutState.Seated) SetPhase(Subtask.ApplyPressure, "nut");
-                else if (m_State == NutState.Threaded) SetPhase(Subtask.Turn, "nut");
-                else if (m_LiveTipDist < positionZone)
-                {
-                    if (m_TAlignStart < 0f) m_TAlignStart = Time.time;
-                    SetPhase(Subtask.Position, "align");
-                }
-                else SetPhase(Subtask.Move, "nut");
-            }
-            else
-            {
-                activeHand = NearestHand(m_GNut, out float d);
-                SetPhase(activeHand >= 0 && d < graspZone ? Subtask.Grasp : Subtask.Reach, "nut");
-            }
+            float pressureRate = (m_Pressure - m_PrevPressure) / Mathf.Max(Time.deltaTime, 1e-4f);
+            m_PrevPressure = m_Pressure;
+            bool inZone = m_GNut.IsGrabbed && m_State == NutState.Free && m_LiveTipDist < positionZone;
+            int activeHand = Classify(m_GNut, false, inZone, m_Fastened ? 0f : pressureRate, out Subtask sub);
+            SetPhase(sub, sub == Subtask.Position ? "align" : "nut");
+            Subtask viz = VizElement(sub);
+            if (viz == Subtask.Position && m_TAlignStart < 0f) m_TAlignStart = Time.time;
 
-            for (int h = 0; h < 2; h++)
-            {
-                VizMode mode = VizMode.Normal;
-                int mask = 0;
-                if (h == activeHand)
-                {
-                    if (phase == Subtask.Grasp) { mode = VizMode.ContactHighlight; mask = m_GNut.contactMask[h]; }
-                    else if (phase == Subtask.Move) mode = VizMode.Transparent;
-                    else if (phase == Subtask.Position) { mode = VizMode.Partial; mask = m_GNut.contactMask[h]; }
-                }
-                SetHandViz(h, mode, mask);
-            }
+            // V1 / V2, plus V4 finger tint (input / threshold) while tightening the seated nut.
+            ApplyHandViz(activeHand, sub, m_GNut,
+                m_State == NutState.Seated ? m_Pressure / Mathf.Max(PressureThreshold, 1e-4f) : -1f);
 
             HideGuides();
-            if (!Adaptive) return;
-            switch (phase)
-            {
-                case Subtask.Position: DrawAlignGuides(); break;
-                case Subtask.Turn: DrawTurnGuides(); break;
-                case Subtask.ApplyPressure: DrawPressureGuides(); break;
-            }
+            // V3 alignment guide during Position.
+            if (V3 && viz == Subtask.Position && m_GNut.IsGrabbed) DrawAlignGuides();
+            // V3 rotation direction/range for the whole turning cycle, re-grips included (④).
+            else if (V3 && m_State == NutState.Threaded) DrawTurnGuides();
+            // V4 current input vs. threshold while seated, until the hand lets go after fastening (⑨).
+            else if (V4 && m_State == NutState.Seated && (!m_Fastened || m_GNut.IsGrabbed || viz == Subtask.ReleaseLoad))
+                DrawPressureGuides();
         }
 
         static readonly Color Ok = new Color(0.25f, 1f, 0.45f, 0.95f);
@@ -412,35 +399,25 @@ namespace VRTasks
 
         void DrawAlignGuides()
         {
+            NoteViz("V3  Position / angle alignment guide");
             Transform w = world;
             Vector3 aW = w.TransformDirection(m_A);
             Vector3 tip = w.TransformPoint(m_P0 + m_A * boltLength);
             bool posOk = m_LiveRadial <= m_Cfg.alignTolerance;
             bool angOk = m_LiveAng <= m_Cfg.angleTolerance;
 
+            // Only two elements: the target pose (translucent nut on the bolt tip, green when position and
+            // angle are within tolerance) and a faint bolt-axis extension to slide the nut along.
+            m_NutGhost.Visible = true;
+            m_NutGhost.Set(w.TransformPoint(m_P0 + m_A * (m_SStart + nutThickness / 2)), w.rotation * m_N0,
+                posOk && angOk ? new Color(0.3f, 0.9f, 0.5f, 0.45f) : new Color(0.55f, 0.85f, 1f, 0.38f));
             m_BoltAxis.Visible = true;
-            m_BoltAxis.Set(w.TransformPoint(m_P0), tip + aW * 0.12f, new Color(1f, 1f, 1f, 0.55f), 0.0015f);
-            m_TipRing.Visible = true;
-            m_TipRing.Set(tip, aW, boltRadius + m_Cfg.alignTolerance + 0.004f, posOk ? Ok : Warn, 0.002f);
-
-            Vector3 cW = w.TransformPoint(m_LiveCenter);
-            Vector3 nAxis = w.TransformDirection(m_LiveAxis);
-            if (Vector3.Dot(nAxis, aW) < 0f) nAxis = -nAxis;
-            m_NutAxis.Visible = true;
-            m_NutAxis.Set(cW - nAxis * 0.05f, cW + nAxis * 0.06f, angOk ? Ok : Accent, 0.0025f);
-
-            Vector3 rel = cW - w.TransformPoint(m_P0);
-            Vector3 foot = w.TransformPoint(m_P0) + aW * Vector3.Dot(rel, aW);
-            m_RadialLine.Visible = true;
-            m_RadialLine.Set(cW, foot, posOk ? Ok : Warn, 0.002f);
-
-            m_Label.Visible = true;
-            m_Label.Set(tip + aW * 0.03f + w.up * 0.06f,
-                posOk && angOk ? "PUSH ON" : $"{m_LiveRadial * 1000f:F0} mm  {m_LiveAng:F0}°", posOk && angOk ? Ok : Warn);
+            m_BoltAxis.Set(tip, tip + aW * 0.10f, new Color(1f, 1f, 1f, 0.55f), 0.0016f);
         }
 
         void DrawTurnGuides()
         {
+            NoteViz("V3  Rotation direction / range guide");
             Transform w = world;
             Vector3 aW = w.TransformDirection(m_A);
             Vector3 face = w.TransformPoint(m_P0 + m_A * (m_S + nutThickness + 0.002f));
@@ -450,24 +427,32 @@ namespace VRTasks
             Vector3 start = w.up;
             m_TurnArc.Visible = true;
             m_TurnArc.Set(face, aW, start, m_Cfg.nutRadius + 0.018f, sweep, m_WrongActive ? Bad : Ok, 0.004f);
+            // Rotation axis (bolt axis through the nut), extended toward the participant.
+            m_BoltAxis.Visible = true;
+            m_BoltAxis.Set(w.TransformPoint(m_P0), face + aW * 0.07f, new Color(1f, 1f, 1f, 0.6f), 0.002f);
             m_Label.Visible = true;
             m_Label.Set(face + w.up * (m_Cfg.nutRadius + 0.045f),
-                m_WrongActive ? "WRONG WAY" : $"{(m_Sign > 0 ? "CW" : "CCW")}  {remainingTurns:F1} turns", m_WrongActive ? Bad : Ok);
+                m_WrongActive ? "WRONG WAY"
+                    : $"{(m_Sign > 0 ? "CW" : "CCW")}  {Mathf.Max(0f, m_Tighten):F0}° / {remainingTurns * 360f + Mathf.Max(0f, m_Tighten):F0}°",
+                m_WrongActive ? Bad : Ok);
         }
 
         void DrawPressureGuides()
         {
+            NoteViz("V4  Input / threshold");
             Transform w = world;
             Vector3 face = w.TransformPoint(m_P0 + m_A * (m_S + nutThickness + 0.002f));
             Vector3 right = w.right;
             float r = m_Cfg.nutRadius;
-            float full = m_Cfg.pressureThreshold * 1.25f;
+            float full = PressureThreshold * 1.25f;
             Color c = m_Fastened ? Ok : Warn;
             m_PressureGauge.Visible = true;
             m_PressureGauge.Set(face + right * (r + 0.02f) + w.up * -0.03f, face + right * (r + 0.02f) + w.up * 0.05f, right,
                 m_Pressure / full, 1f / 1.25f, c, 0.009f);
             m_Label.Visible = true;
-            m_Label.Set(face + right * (r + 0.02f) + w.up * 0.065f, m_Fastened ? "FASTENED - RELEASE" : "TIGHTEN", c);
+            // Text in a calm, non-fluorescent green once fastened (the gauge keeps its colors).
+            m_Label.Set(face + right * (r + 0.02f) + w.up * 0.065f, m_Fastened ? "FASTENED - RELEASE" : "TIGHTEN",
+                m_Fastened ? new Color(0.42f, 0.72f, 0.5f) : c);
         }
     }
 }

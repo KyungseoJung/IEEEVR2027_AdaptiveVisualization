@@ -6,9 +6,9 @@ namespace VRTasks
 {
     /// <summary>
     /// Task A. Keyed Peg Insertion (after the Grooved Pegboard Test).
-    /// A peg with a side key must be carried from the holder, its key rotated to match the target
-    /// hole's keyway, and pushed fully in by the participant. Alignment opens the hole; it never
-    /// auto-inserts. Success is judged on the final insertion depth at release.
+    /// A peg with a side key is pinched from the holder, its key rotated to match the target
+    /// hole's keyway, and set a little way into the hole; letting go then completes the trial
+    /// and the peg slides to the bottom. No pushing.
     /// </summary>
     public class TaskA_PegInsertion : TaskBase
     {
@@ -21,7 +21,7 @@ namespace VRTasks
             [Tooltip("Key angle tolerance for entry (deg).")] public float keyTolerance = 12f;
             [Tooltip("Axis tilt tolerance for entry (deg).")] public float tiltTolerance = 12f;
             [Tooltip("Initial key angle difference between the peg in the holder and the target keyway (deg).")]
-            public float initialAngleDiff = 90f;
+            public float initialAngleDiff = 20f;
             [Tooltip("Target hole index on the 3x3 board (0..8, row-major from the participant side).")]
             [Range(0, 8)] public int targetHole = 4;
         }
@@ -29,16 +29,21 @@ namespace VRTasks
         [Header("Task A")]
         public List<TrialConfig> trials = new List<TrialConfig>
         {
-            new TrialConfig { pegRadius = 0.011f, positionTolerance = 0.005f, keyTolerance = 15f, initialAngleDiff = 90f,  targetHole = 4 },
-            new TrialConfig { pegRadius = 0.011f, positionTolerance = 0.004f, keyTolerance = 12f, initialAngleDiff = 180f, targetHole = 2 },
-            new TrialConfig { pegRadius = 0.008f, positionTolerance = 0.003f, keyTolerance = 10f, initialAngleDiff = 135f, targetHole = 6 },
-            new TrialConfig { pegRadius = 0.008f, positionTolerance = 0.0025f, keyTolerance = 8f, initialAngleDiff = 270f, targetHole = 8 },
+            new TrialConfig { pegRadius = 0.011f, positionTolerance = 0.005f, keyTolerance = 15f, initialAngleDiff = 20f,  targetHole = 4 },
+            new TrialConfig { pegRadius = 0.011f, positionTolerance = 0.004f, keyTolerance = 12f, initialAngleDiff = -25f, targetHole = 2 },
+            new TrialConfig { pegRadius = 0.008f, positionTolerance = 0.003f, keyTolerance = 10f, initialAngleDiff = 30f,  targetHole = 6 },
+            new TrialConfig { pegRadius = 0.008f, positionTolerance = 0.0025f, keyTolerance = 8f, initialAngleDiff = -20f, targetHole = 8 },
         };
         [Tooltip("Keyway direction of each hole (deg), row-major.")]
         public float[] holeKeyAngles = { 0f, 90f, 180f, 270f, 45f, 135f, 225f, 315f, 30f };
+        [Tooltip("Caps every trial's initial key-angle difference (deg) so the peg starts close to the hole's keyway.")]
+        public float maxInitialAngleDiff = 30f;
+        float InitialAngle => Mathf.Clamp(Mathf.DeltaAngle(0f, m_Cfg.initialAngleDiff), -maxInitialAngleDiff, maxInitialAngleDiff);
         public float pegLength = 0.055f;
         public float insertDepth = 0.035f;
         [Range(0.5f, 1f)] public float successDepthRatio = 0.95f;
+        [Tooltip("Insertion depth after which releasing the aligned peg completes the trial (m). No pushing needed.")]
+        public float minInsertDepth = 0.004f;
         public float graspZone = 0.07f;
         [Tooltip("Within this horizontal distance of the target the Position phase starts (m).")]
         public float positionZone = 0.06f;
@@ -84,6 +89,7 @@ namespace VRTasks
         GuideArc m_KeyArc;
         GuideGauge m_DepthGauge;
         GuideLabel m_Label;
+        GuideGhost m_PegGhost;
 
         protected override string HudExtra => $"\nfailures {m_Failures}  depth {m_Depth * 1000f:F0}/{insertDepth * 1000f:F0} mm";
 
@@ -155,7 +161,7 @@ namespace VRTasks
             m_Peg = peg.transform;
             m_Peg.SetParent(world, false);
             m_Peg.localPosition = m_SlotTop + Vector3.down * m_SlotDepth;
-            m_Peg.localRotation = Quaternion.Euler(0f, m_HoleAngle + m_Cfg.initialAngleDiff, 0f);
+            m_Peg.localRotation = Quaternion.Euler(0f, m_HoleAngle + InitialAngle, 0f);
             MakeMesh("Body", m_Peg, MeshGen.ChamferCylinder(r, 0f, pegLength, 0.0015f, 0.0025f, 48, 0.05f), bright, Vector3.zero, Quaternion.identity);
             float keyLen = insertDepth;
             MakeMesh("Key", m_Peg, MeshGen.RoundedBox(new Vector3(KeyDepth + 0.001f, keyLen, KeyWidth), 0.0008f, 1, 0.05f), bright,
@@ -165,6 +171,14 @@ namespace VRTasks
             rb.isKinematic = true;
             rb.interpolation = RigidbodyInterpolation.Interpolate;
             m_GPeg = peg.AddComponent<Graspable>();
+            // Pinch grip: needs thumb vs. finger on opposite sides (a brush does not pick it up),
+            // the peg hangs from the pinch point rather than the palm, and it drops as soon as the
+            // fingers open a little.
+            m_GPeg.requireOpposition = true;
+            m_GPeg.anchorToPinch = true;
+            m_GPeg.apertureRelease = 0.012f;
+            m_GPeg.contactMargin = 0.008f;
+            m_GPeg.releaseMargin = 0.016f;
             m_GPeg.constraint = new PegConstraint(this);
             m_GPeg.Grabbed += OnGrabbed;
             m_GPeg.Released += OnReleased;
@@ -178,6 +192,7 @@ namespace VRTasks
             m_KeyArc = NewArc("KeyArc");
             m_DepthGauge = NewGauge("DepthGauge");
             m_Label = NewLabel("AlignLabel");
+            m_PegGhost = NewGhost("PegTargetPose", m_Peg);
             HideGuides();
         }
 
@@ -185,6 +200,7 @@ namespace VRTasks
         {
             m_HoleRing.Visible = m_PosLine.Visible = m_HoleAxis.Visible = m_PegAxis.Visible = false;
             m_HoleKey.Visible = m_PegKey.Visible = m_KeyArc.Visible = m_DepthGauge.Visible = m_Label.Visible = false;
+            m_PegGhost.Visible = false;
         }
 
         // ---------------------------------------------------------------- events
@@ -200,18 +216,43 @@ namespace VRTasks
             if (trialDone || g != m_GPeg) return;
             m_ReleaseFlashUntil = Time.time + 0.3f;
             LogEvent("Release", $"engaged={m_Engaged} depthMm={F(m_Depth * 1000f, "F1")}");
-            if (m_Engaged && m_Depth >= insertDepth * successDepthRatio)
+            // No pushing: once the aligned peg has entered the hole a little, letting go completes the
+            // trial and the peg slides down to the bottom by itself.
+            if (m_Engaged && m_Depth >= minInsertDepth)
             {
                 LogEvent("ReleaseLoad", "inserted");
                 HideGuides();
+                float releasedDepth = m_Depth;
                 CompleteTrial(new[]
                 {
                     F(m_Cfg.pegRadius), F(m_Cfg.positionTolerance), F(m_Cfg.keyTolerance, "F1"), F(m_Cfg.tiltTolerance, "F1"),
-                    F(m_Cfg.initialAngleDiff, "F0"), m_Cfg.targetHole.ToString(), F(TrialTime, "F3"), F(m_PositionTime, "F3"),
+                    F(InitialAngle, "F0"), m_Cfg.targetHole.ToString(), F(TrialTime, "F3"), F(m_PositionTime, "F3"),
                     F(m_EntryPos * 1000f, "F2"), F(m_EntryTilt, "F2"), F(m_EntryKey, "F2"), m_Failures.ToString(),
-                    F(m_Depth * 1000f, "F2"), "1"
+                    F(releasedDepth * 1000f, "F2"), "1"
                 });
+                StartCoroutine(SettlePeg(releasedDepth));
             }
+            else if (m_Engaged)
+            {
+                // Released at the hole mouth before it went in: it falls out of the hole guidance.
+                m_Engaged = false;
+                m_Depth = 0f;
+                m_GPeg.physicsWhenReleased = true;
+                m_GPeg.SetKinematic(false);
+            }
+        }
+
+        System.Collections.IEnumerator SettlePeg(float from)
+        {
+            Transform peg = m_Peg;
+            Quaternion rot = world.rotation * Quaternion.Euler(0f, m_HoleAngle, 0f);
+            for (float t = 0f; t < 1f && peg; t += Time.deltaTime / 0.25f)
+            {
+                float d = Mathf.Lerp(from, insertDepth, t * t);
+                peg.SetPositionAndRotation(world.TransformPoint(m_HoleTop + Vector3.down * d), rot);
+                yield return null;
+            }
+            if (peg) peg.SetPositionAndRotation(world.TransformPoint(m_HoleTop + Vector3.down * insertDepth), rot);
         }
 
         // ---------------------------------------------------------------- constraint
@@ -312,42 +353,25 @@ namespace VRTasks
 
         protected override void TickTask()
         {
-            int activeHand;
-            if (Time.time < m_ReleaseFlashUntil) { SetPhase(Subtask.ReleaseLoad, "peg"); activeHand = -1; }
-            else if (m_GPeg.IsGrabbed)
-            {
-                activeHand = m_GPeg.GrabHand;
-                bool near = m_Engaged || (m_LivePos < positionZone && m_LiveBottom.y < m_BoardTopY + positionZone);
-                if (Time.time - m_GPeg.GrabTime < 0.35f) SetPhase(Subtask.Grasp, "peg");
-                else SetPhase(near ? Subtask.Position : Subtask.Move, m_Engaged ? "insert" : near ? "align" : "peg");
-            }
-            else
-            {
-                activeHand = NearestHand(m_GPeg, out float d);
-                SetPhase(activeHand >= 0 && d < graspZone ? Subtask.Grasp : Subtask.Reach, "peg");
-            }
-            if (phase == Subtask.Position) m_PositionTime += Time.deltaTime;
+            bool near = m_GPeg.IsGrabbed &&
+                        (m_Engaged || (m_LivePos < positionZone && m_LiveBottom.y < m_BoardTopY + positionZone));
+            int activeHand = Classify(m_GPeg, false, near, 0f, out Subtask sub);
+            SetPhase(sub, sub == Subtask.Position ? (m_Engaged ? "insert" : "align") : "peg");
+            Subtask viz = VizElement(sub);
+            if (viz == Subtask.Position) m_PositionTime += Time.deltaTime;
 
-            for (int h = 0; h < 2; h++)
-            {
-                VizMode mode = VizMode.Normal;
-                int mask = 0;
-                if (h == activeHand)
-                {
-                    if (phase == Subtask.Grasp) { mode = VizMode.ContactHighlight; mask = m_GPeg.contactMask[h]; }
-                    else if (phase == Subtask.Move) mode = VizMode.Transparent;
-                    else if (phase == Subtask.Position) { mode = VizMode.Partial; mask = m_GPeg.contactMask[h]; }
-                }
-                SetHandViz(h, mode, mask);
-            }
+            // V1 / V2.
+            ApplyHandViz(activeHand, sub, m_GPeg);
 
+            // V3: alignment guide during Position only (the free peg Move is unconstrained: no guide).
             HideGuides();
-            if (!Adaptive || phase != Subtask.Position) return;
+            if (!V3 || viz != Subtask.Position || !m_GPeg.IsGrabbed) return;
             DrawPositionGuides();
         }
 
         void DrawPositionGuides()
         {
+            NoteViz("V3  Position / angle alignment guide");
             Transform w = world;
             var ok = new Color(0.25f, 1f, 0.45f, 0.95f);
             var warn = new Color(1f, 0.82f, 0.2f, 0.95f);
@@ -356,48 +380,29 @@ namespace VRTasks
             Vector3 top = w.TransformPoint(m_HoleTop);
             Vector3 up = w.up;
 
+            // Entering the hole (Position, continued): same target pose, shown green (aligned).
             if (m_Engaged)
             {
-                Vector3 side = w.TransformDirection(Vector3.left) * (r + 0.03f);
-                m_DepthGauge.Visible = true;
-                m_DepthGauge.Set(top + side + up * 0.05f, top + side, w.forward, m_Depth / insertDepth, successDepthRatio,
-                    m_Depth >= insertDepth * successDepthRatio ? ok : warn, 0.008f);
-                m_Label.Visible = true;
-                m_Label.Set(top + side + up * 0.065f, m_Depth >= insertDepth * successDepthRatio ? "RELEASE" : "PUSH",
-                    m_Depth >= insertDepth * successDepthRatio ? ok : warn);
+                m_PegGhost.Visible = true;
+                m_PegGhost.Set(top + up * 0.001f, w.rotation * Quaternion.Euler(0f, m_HoleAngle, 0f), new Color(0.3f, 0.85f, 0.5f, 0.3f));
                 return;
             }
 
+            // Alignment: only the target pose (translucent peg on the hole, key in the notch).
+            // It turns green when position, tilt and key angle are all within tolerance, and a small
+            // arc shows the remaining key rotation while the key angle is off.
             bool posOk = m_LivePos <= m_Cfg.positionTolerance;
             bool keyOk = Mathf.Abs(m_LiveKey) <= m_Cfg.keyTolerance;
             bool tiltOk = m_LiveTilt <= m_Cfg.tiltTolerance;
-            float keyR = r + KeyDepth + 0.025f;
+            m_PegGhost.Visible = true;
+            m_PegGhost.Set(top + up * 0.001f, w.rotation * Quaternion.Euler(0f, m_HoleAngle, 0f),
+                posOk && keyOk && tiltOk ? new Color(0.25f, 1f, 0.45f, 0.32f) : new Color(0.7f, 0.92f, 1f, 0.22f));
 
-            m_HoleRing.Visible = true;
-            m_HoleRing.Set(top + up * 0.001f, up, r + m_Cfg.positionTolerance + KeyDepth, posOk ? ok : warn, 0.002f);
-
-            Vector3 bottomW = w.TransformPoint(m_LiveBottom);
-            m_PosLine.Visible = true;
-            m_PosLine.Set(bottomW, top, posOk ? ok : warn, 0.002f);
-
-            m_HoleAxis.Visible = true;
-            m_HoleAxis.Set(top, top + up * 0.09f, new Color(1f, 1f, 1f, 0.55f), 0.0015f);
-            m_PegAxis.Visible = true;
-            m_PegAxis.Set(bottomW, bottomW + w.TransformDirection(m_LiveAxis) * 0.09f, tiltOk ? ok : peg, 0.0025f);
-
-            Vector3 holeKeyW = w.rotation * (Quaternion.Euler(0f, m_HoleAngle, 0f) * Vector3.right);
-            Vector3 pegKeyW = w.TransformDirection(m_LiveKeyDir);
-            Vector3 keyCenter = top + up * 0.002f;
-            m_HoleKey.Visible = true;
-            m_HoleKey.Set(keyCenter + holeKeyW * (r + 0.004f), keyCenter + holeKeyW * keyR, ok, 0.003f);
-            m_PegKey.Visible = true;
-            m_PegKey.Set(keyCenter + pegKeyW * (r + 0.004f), keyCenter + pegKeyW * (keyR - 0.006f), keyOk ? ok : peg, 0.003f);
             if (!keyOk)
             {
+                Vector3 pegKeyW = w.TransformDirection(m_LiveKeyDir);
                 m_KeyArc.Visible = true;
-                m_KeyArc.Set(keyCenter, -up, pegKeyW, keyR - 0.003f, -m_LiveKey, warn, 0.0025f);
-                m_Label.Visible = true;
-                m_Label.Set(keyCenter + up * 0.07f, $"ROTATE {Mathf.Abs(m_LiveKey):F0}°", warn);
+                m_KeyArc.Set(top + up * 0.002f, -up, pegKeyW, r + KeyDepth + 0.012f, -m_LiveKey, new Color(warn.r, warn.g, warn.b, 0.8f), 0.002f);
             }
         }
     }
