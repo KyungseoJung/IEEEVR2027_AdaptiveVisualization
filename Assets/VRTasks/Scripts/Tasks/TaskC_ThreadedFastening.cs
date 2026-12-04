@@ -33,10 +33,10 @@ namespace VRTasks
 
         public List<TrialConfig> trials = new List<TrialConfig>
         {
-            new TrialConfig { nutRadius = 0.028f, alignTolerance = 0.006f, angleTolerance = 15f, direction = TightenDirection.Clockwise, requiredTurns = 2f, pressureThreshold = 45f },
-            new TrialConfig { nutRadius = 0.025f, alignTolerance = 0.005f, angleTolerance = 12f, direction = TightenDirection.Clockwise, requiredTurns = 3f, pressureThreshold = 60f },
-            new TrialConfig { nutRadius = 0.025f, alignTolerance = 0.004f, angleTolerance = 10f, direction = TightenDirection.CounterClockwise, requiredTurns = 3f, pressureThreshold = 60f },
-            new TrialConfig { nutRadius = 0.021f, alignTolerance = 0.003f, angleTolerance = 8f, direction = TightenDirection.Clockwise, requiredTurns = 4f, pressureThreshold = 90f },
+            new TrialConfig { nutRadius = 0.028f, alignTolerance = 0.006f, angleTolerance = 15f, direction = TightenDirection.Clockwise, requiredTurns = 0.5f, pressureThreshold = 45f },
+            new TrialConfig { nutRadius = 0.025f, alignTolerance = 0.005f, angleTolerance = 12f, direction = TightenDirection.Clockwise, requiredTurns = 0.75f, pressureThreshold = 60f },
+            new TrialConfig { nutRadius = 0.025f, alignTolerance = 0.004f, angleTolerance = 10f, direction = TightenDirection.CounterClockwise, requiredTurns = 0.75f, pressureThreshold = 60f },
+            new TrialConfig { nutRadius = 0.021f, alignTolerance = 0.003f, angleTolerance = 8f, direction = TightenDirection.Clockwise, requiredTurns = 1f, pressureThreshold = 90f },
         };
         public float boltRadius = 0.008f;
         public float boltLength = 0.06f;

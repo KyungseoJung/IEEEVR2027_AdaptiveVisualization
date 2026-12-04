@@ -197,7 +197,11 @@ namespace VRTasks
             // Guides
             m_PullArrow = NewArrow("PullGuide");
             m_PullLabel = NewLabel("PullLabel");
+            m_PullLabel.EnableOutline(new Color(0f, 0f, 0f, 0.9f));
             m_MoveArrow = NewArrow("MoveGuide");
+            // Dark border so the arrows stand out on the light desk / panel.
+            m_PullArrow.EnableOutline(guideMat, new Color(0f, 0f, 0f, 0.85f));
+            m_MoveArrow.EnableOutline(guideMat, new Color(0f, 0f, 0f, 0.85f));
             m_RangeLine = NewLine("RangeGuide");
             m_TargetZone = NewLine("TargetZoneGuide");
             HideGuides();
@@ -387,10 +391,10 @@ namespace VRTasks
                 else if (Vector3.Dot(basis, away) < 0f) basis = -basis;
                 Vector3 side = basis.normalized * 0.06f;
                 m_PullArrow.Visible = true;
-                m_PullArrow.Set(head + side, end + side, new Color(1f, 0.6f, 0.1f, 0.95f), 0.005f);
+                m_PullArrow.Set(head + side, end + side, new Color(1f, 0.55f, 0.08f, 1f), 0.007f);
                 m_PullLabel.Visible = true;
                 float remain = Mathf.Max(0f, m_Cfg.pullDistance - m_PinPull) * 1000f;
-                m_PullLabel.Set(end + side * 1.5f, $"PULL {remain:F0} mm", new Color(1f, 0.7f, 0.2f));
+                m_PullLabel.Set(end + side * 1.5f, $"PULL {remain:F0} mm", new Color(1f, 0.55f, 0.08f));
             }
             // ③ movement range only for the constrained (rail) move; the freed pin gets none.
             else if (viz == Subtask.Move && focus == m_GSlider && m_GSlider.IsGrabbed)
@@ -409,7 +413,7 @@ namespace VRTasks
                 {
                     m_MoveArrow.Visible = true;
                     m_MoveArrow.Set(w.TransformPoint(m_RailOrigin + m_RailDir * s + off * 1.4f),
-                        w.TransformPoint(m_RailOrigin + m_RailDir * m_STarget + off * 1.4f), new Color(1f, 0.9f, 0.2f, 0.95f), 0.005f);
+                        w.TransformPoint(m_RailOrigin + m_RailDir * m_STarget + off * 1.4f), new Color(1f, 0.9f, 0.2f, 1f), 0.007f);
                 }
             }
         }

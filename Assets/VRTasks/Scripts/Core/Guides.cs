@@ -61,12 +61,32 @@ namespace VRTasks
     public class GuideArrow : GuideBase
     {
         readonly LineRenderer m_Shaft, m_Head;
+        LineRenderer m_OutShaft, m_OutHead;
+        Color m_OutColor;
+        float m_OutWidth;
+
         public GuideArrow(string name, Transform parent, Material mat) : base(name, parent)
         {
             m_Shaft = NewLine(m_Go.transform, "Shaft", mat);
             m_Head = NewLine(m_Go.transform, "Head", mat);
             m_Head.numCapVertices = 0;
             m_Head.widthCurve = new AnimationCurve(new Keyframe(0, 1), new Keyframe(1, 0));
+        }
+
+        /// <summary>
+        /// Dark border around the arrow (a wider copy drawn just before it), so it stands out on light or
+        /// busy backgrounds. thickness is the border width on each side, in meters.
+        /// </summary>
+        public void EnableOutline(Material guideMat, Color color, float thickness = 0.0015f)
+        {
+            m_OutColor = color;
+            m_OutWidth = thickness;
+            if (m_OutShaft) return;
+            var mat = new Material(guideMat) { renderQueue = guideMat.renderQueue - 1 };
+            m_OutShaft = NewLine(m_Go.transform, "ShaftOutline", mat);
+            m_OutHead = NewLine(m_Go.transform, "HeadOutline", mat);
+            m_OutHead.numCapVertices = 0;
+            m_OutHead.widthCurve = m_Head.widthCurve;
         }
 
         public void Set(Vector3 from, Vector3 to, Color c, float width = 0.005f)
@@ -85,6 +105,20 @@ namespace VRTasks
             m_Head.widthMultiplier = width * 3f;
             SetColor(m_Shaft, c);
             SetColor(m_Head, c);
+
+            if (!m_OutShaft) return;
+            float o = m_OutWidth;
+            m_OutShaft.SetPosition(0, from - dir * o);
+            m_OutShaft.SetPosition(1, headStart);
+            m_OutShaft.widthMultiplier = width + 2f * o;
+            // The head is a triangle (width 3w -> 0 over headLen); grow it so the border is ~o on every side.
+            float slope = 1.5f * width / headLen;
+            float tipExtra = o * Mathf.Sqrt(1f + slope * slope) / slope;
+            m_OutHead.SetPosition(0, headStart - dir * o);
+            m_OutHead.SetPosition(1, to + dir * tipExtra);
+            m_OutHead.widthMultiplier = width * 3f * (headLen + o + tipExtra) / headLen; // similar, larger triangle
+            SetColor(m_OutShaft, m_OutColor);
+            SetColor(m_OutHead, m_OutColor);
         }
     }
 
@@ -233,21 +267,37 @@ namespace VRTasks
     /// <summary>World-space text that faces the main camera.</summary>
     public class GuideLabel : GuideBase
     {
+        static readonly Vector2[] k_OutlineDirs =
+        {
+            new Vector2(1, 0), new Vector2(-1, 0), new Vector2(0, 1), new Vector2(0, -1),
+            new Vector2(0.71f, 0.71f), new Vector2(-0.71f, 0.71f), new Vector2(0.71f, -0.71f), new Vector2(-0.71f, -0.71f)
+        };
+
         readonly TextMesh m_Text;
+        readonly MeshRenderer m_TextRenderer;
+        TextMesh[] m_Outline;
+        float m_OutlineFrac;
+
         public GuideLabel(string name, Transform parent, float charSize = 0.004f) : base(name, parent)
         {
             m_Text = m_Go.AddComponent<TextMesh>();
             var font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
             m_Text.font = font;
             // Own copy of the font material drawn on top of everything (hands included), like the line guides.
-            var mat = new Material(font.material);
-            mat.SetFloat("unity_GUIZTestMode", (float)UnityEngine.Rendering.CompareFunction.Always);
-            mat.renderQueue = 3150;
-            m_Go.GetComponent<MeshRenderer>().sharedMaterial = mat;
+            m_TextRenderer = m_Go.GetComponent<MeshRenderer>();
+            m_TextRenderer.sharedMaterial = NewFontMaterial(font, 3150);
             m_Text.fontSize = 64;
             m_Text.characterSize = charSize;
             m_Text.anchor = TextAnchor.MiddleCenter;
             m_Text.alignment = TextAlignment.Center;
+        }
+
+        static Material NewFontMaterial(Font font, int queue)
+        {
+            var mat = new Material(font.material);
+            mat.SetFloat("unity_GUIZTestMode", (float)UnityEngine.Rendering.CompareFunction.Always);
+            mat.renderQueue = queue;
+            return mat;
         }
 
         public void Set(Vector3 pos, string text, Color c)
@@ -263,6 +313,51 @@ namespace VRTasks
             }
             if (m_Text.text != text) m_Text.text = text;
             m_Text.color = c;
+            UpdateOutline();
+        }
+
+        /// <summary>
+        /// Bold text with a dark border around each letter (8 offset copies drawn just before it), so the
+        /// label reads on any background, e.g. the light wooden desk, without hiding what is behind it.
+        /// thickness is the border width as a fraction of the text height.
+        /// </summary>
+        public void EnableOutline(Color color, float thickness = 0.06f)
+        {
+            m_Text.fontStyle = FontStyle.Bold;
+            m_OutlineFrac = thickness;
+            if (m_Outline == null)
+            {
+                var mat = NewFontMaterial(m_Text.font, 3149);
+                m_Outline = new TextMesh[k_OutlineDirs.Length];
+                for (int i = 0; i < m_Outline.Length; i++)
+                {
+                    var go = new GameObject("Outline" + i);
+                    go.transform.SetParent(m_Go.transform, false);
+                    var t = go.AddComponent<TextMesh>();
+                    t.font = m_Text.font;
+                    t.fontSize = m_Text.fontSize;
+                    t.characterSize = m_Text.characterSize;
+                    t.anchor = m_Text.anchor;
+                    t.alignment = m_Text.alignment;
+                    go.GetComponent<MeshRenderer>().sharedMaterial = mat;
+                    m_Outline[i] = t;
+                }
+            }
+            foreach (var t in m_Outline) { t.fontStyle = FontStyle.Bold; t.color = color; }
+            UpdateOutline();
+        }
+
+        void UpdateOutline()
+        {
+            if (m_Outline == null) return;
+            // Single line: bounds height is the text height in local units.
+            float o = Mathf.Abs(m_TextRenderer.localBounds.size.y) * m_OutlineFrac;
+            for (int i = 0; i < m_Outline.Length; i++)
+            {
+                var t = m_Outline[i];
+                if (t.text != m_Text.text) t.text = m_Text.text;
+                t.transform.localPosition = new Vector3(k_OutlineDirs[i].x * o, k_OutlineDirs[i].y * o, 0.0005f);
+            }
         }
     }
 }

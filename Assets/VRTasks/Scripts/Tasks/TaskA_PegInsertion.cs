@@ -396,7 +396,7 @@ namespace VRTasks
             bool tiltOk = m_LiveTilt <= m_Cfg.tiltTolerance;
             m_PegGhost.Visible = true;
             m_PegGhost.Set(top + up * 0.001f, w.rotation * Quaternion.Euler(0f, m_HoleAngle, 0f),
-                posOk && keyOk && tiltOk ? new Color(0.25f, 1f, 0.45f, 0.6f) : new Color(0.7f, 0.92f, 1f, 0.6f));
+                posOk && keyOk && tiltOk ? new Color(0.25f, 1f, 0.45f, 0.6f) : new Color(0.7f, 0.92f, 1f, 0.8f));
 
             if (!keyOk)
             {
