@@ -67,6 +67,9 @@ namespace VRTasks.EditorTools
             var objMat = GetOrCreateObjectMaterial();
             var palette = GetOrCreatePalette(objMat);
 
+            string path = SceneDir + "/" + sceneName + ".unity";
+            var kept = KeptSettings.Read(path); // video view etc. survive a rebuild
+
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             var env = new GameObject("Environment").transform;
             BuildRoom(env, palette);
@@ -96,7 +99,8 @@ namespace VRTasks.EditorTools
 
             var tracking = rig.AddComponent<HandTracking>();
             tracking.trackingSpace = rig.transform;
-            rig.AddComponent<RigBootstrap>().head = cam;
+            var boot = rig.AddComponent<RigBootstrap>();
+            boot.head = cam;
 
             var hands = new HandVisual[2];
             for (int i = 0; i < 2; i++)
@@ -123,13 +127,73 @@ namespace VRTasks.EditorTools
             task.mats = palette;
             task.handVisuals = hands;
             task.rig = rig.transform;
+            kept?.Apply(task, boot);
 
             Directory.CreateDirectory(SceneDir);
-            string path = SceneDir + "/" + sceneName + ".unity";
             EditorSceneManager.SaveScene(scene, path);
             AddToBuildSettings(path);
             Selection.activeGameObject = taskGo;
             Debug.Log($"[VRTasks] Built {path} (station {Stations[stationIndex].id}).");
+        }
+
+        /// <summary>Hand-tuned values read from the previous build of a scene and copied into the rebuilt one.</summary>
+        class KeptSettings
+        {
+            Vector3 m_ViewPos, m_ViewRot;
+            bool m_HasTask, m_HasRig;
+            bool m_Centered, m_MatchFov;
+            float m_Zoom, m_Fov;
+
+            public static KeptSettings Read(string path)
+            {
+                if (!File.Exists(path)) return null;
+                var sc = UnityEngine.SceneManagement.SceneManager.GetSceneByPath(path);
+                bool opened = false;
+                if (!sc.IsValid() || !sc.isLoaded)
+                {
+                    sc = EditorSceneManager.OpenScene(path, OpenSceneMode.Additive);
+                    opened = true;
+                }
+                var k = new KeptSettings();
+                foreach (var root in sc.GetRootGameObjects())
+                {
+                    var t = root.GetComponentInChildren<TaskBase>(true);
+                    if (t && !k.m_HasTask)
+                    {
+                        k.m_HasTask = true;
+                        k.m_ViewPos = t.videoCamPosition;
+                        k.m_ViewRot = t.videoCamRotation;
+                    }
+                    var r = root.GetComponentInChildren<RigBootstrap>(true);
+                    if (r && !k.m_HasRig)
+                    {
+                        k.m_HasRig = true;
+                        k.m_Centered = r.centeredGameView;
+                        k.m_MatchFov = r.matchHeadsetFov;
+                        k.m_Zoom = r.gameViewZoom;
+                        k.m_Fov = r.gameViewFov;
+                    }
+                }
+                if (opened) EditorSceneManager.CloseScene(sc, true);
+                return k;
+            }
+
+            public void Apply(TaskBase task, RigBootstrap boot)
+            {
+                if (m_HasTask)
+                {
+                    task.videoCamPosition = m_ViewPos;
+                    task.videoCamRotation = m_ViewRot;
+                    Debug.Log($"[VRTasks] Kept video view from the previous build: {m_ViewPos} {m_ViewRot}");
+                }
+                if (m_HasRig)
+                {
+                    boot.centeredGameView = m_Centered;
+                    boot.matchHeadsetFov = m_MatchFov;
+                    boot.gameViewZoom = m_Zoom;
+                    boot.gameViewFov = m_Fov;
+                }
+            }
         }
 
         // ------------------------------------------------------------------ environment

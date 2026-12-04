@@ -141,6 +141,56 @@ namespace VRTasks
         Material m_OwnedHudMat;
         bool m_HudHiddenForVideo;
 
+        [Header("Supplementary video: locked view while recording (desk space; set with the L key)")]
+        [Tooltip("Locked eye position relative to the desk-top origin (m). Set it by aiming with the L key.")]
+        public Vector3 videoCamPosition = new Vector3(0f, 0.45f, -0.48f);
+        [Tooltip("Locked view rotation relative to the desk (Euler deg: x = look down, y = turn right).")]
+        public Vector3 videoCamRotation = new Vector3(38.7f, 3f, 0f);
+
+        bool m_ViewAiming;
+
+        /// <summary>
+        /// While recording, head tracking is paused and the HMD camera is held at videoCamPosition /
+        /// videoCamRotation (desk space), so the recorded view does not move with the head. Hands stay tracked.
+        /// L key: first press frees the head to look for a view, second press takes the current head pose as the
+        /// new locked view (written back into this component when Play stops).
+        /// </summary>
+        void UpdateVideoHeadLock()
+        {
+            bool lockNow = VideoCapture.LockView && m_Placed && !m_ViewAiming;
+            if (!lockNow)
+            {
+                if (RigBootstrap.HeadLocked) RigBootstrap.HeadLocked = false;
+                return;
+            }
+            var cam = Camera.main;
+            if (!cam) return;
+            RigBootstrap.HeadLocked = true;
+            cam.transform.SetPositionAndRotation(transform.TransformPoint(videoCamPosition),
+                transform.rotation * Quaternion.Euler(videoCamRotation));
+        }
+
+        void ToggleViewAiming()
+        {
+            if (!m_ViewAiming)
+            {
+                m_ViewAiming = true; // head follows again; look for the view you want
+                Debug.Log("[VRTasks] View aiming: look where the video should look, then press L again.");
+                return;
+            }
+            var cam = Camera.main;
+            if (!cam) return;
+            m_ViewAiming = false;
+            videoCamPosition = transform.InverseTransformPoint(cam.transform.position);
+            Vector3 e = (Quaternion.Inverse(transform.rotation) * cam.transform.rotation).eulerAngles;
+            e.z = 0f; // keep the horizon level
+            for (int i = 0; i < 2; i++) if (e[i] > 180f) e[i] -= 360f;
+            videoCamRotation = e;
+            VideoCapture.SetPendingView(videoCamPosition, videoCamRotation);
+            LogEvent("VideoViewSet", $"{videoCamPosition} {videoCamRotation}");
+            Debug.Log($"[VRTasks] Video view set: position {videoCamPosition}, rotation {videoCamRotation} (saved when Play stops).");
+        }
+
         /// <summary>Adds a line to the HUD's visualization list for this frame (deduplicated).</summary>
         protected void NoteViz(string line)
         {
@@ -188,6 +238,7 @@ namespace VRTasks
                 StartTrial(trialIndex + 1);
 
             UpdateHud();
+            UpdateVideoHeadLock();
         }
 
         void HandleKeys()
@@ -220,6 +271,7 @@ namespace VRTasks
                 positionHandStyle = positionHandStyle == PositionHandStyle.Invisible ? PositionHandStyle.ContactFingersOnly : PositionHandStyle.Invisible;
                 LogEvent("VizToggled", "PositionHand=" + positionHandStyle);
             }
+            if (kb.lKey.wasPressedThisFrame) ToggleViewAiming();
             if (kb.hKey.wasPressedThisFrame && m_HudRoot) m_HudRoot.gameObject.SetActive(!m_HudRoot.gameObject.activeSelf);
         }
 

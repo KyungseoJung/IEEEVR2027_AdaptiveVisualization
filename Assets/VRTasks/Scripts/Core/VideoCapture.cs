@@ -14,10 +14,25 @@ namespace VRTasks
     public static class VideoCapture
     {
         public static bool Recording { get; private set; }
+        /// <summary>Set by the editor (VRTasks/Video/Lock Head View): hold the HMD view at the task's video pose.</summary>
+        public static bool LockView;
         public static float StartTime { get; private set; }
-
         static string s_Path;
         static string s_Last;
+
+        /// <summary>View chosen with the L key during Play; the editor writes it into the scene after Play stops.</summary>
+        public static bool HasPendingView { get; private set; }
+        public static Vector3 PendingViewPosition { get; private set; }
+        public static Vector3 PendingViewRotation { get; private set; }
+
+        public static void SetPendingView(Vector3 position, Vector3 rotation)
+        {
+            HasPendingView = true;
+            PendingViewPosition = position;
+            PendingViewRotation = rotation;
+        }
+
+        public static void ClearPendingView() => HasPendingView = false;
 
         public static void Begin(string csvPath)
         {
