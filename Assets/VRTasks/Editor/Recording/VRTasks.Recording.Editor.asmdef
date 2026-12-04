@@ -1,0 +1,29 @@
+{
+    "name": "VRTasks.Recording.Editor",
+    "rootNamespace": "VRTasks.EditorTools",
+    "references": [
+        "VRTasks",
+        "Unity.Recorder.Editor",
+        "Unity.Recorder.Base",
+        "Unity.Recorder"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [
+        "VRTASKS_RECORDER"
+    ],
+    "versionDefines": [
+        {
+            "name": "com.unity.recorder",
+            "expression": "5.0.0",
+            "define": "VRTASKS_RECORDER"
+        }
+    ],
+    "noEngineReferences": false
+}

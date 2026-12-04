@@ -139,6 +139,7 @@ namespace VRTasks
         }
 
         Material m_OwnedHudMat;
+        bool m_HudHiddenForVideo;
 
         /// <summary>Adds a line to the HUD's visualization list for this frame (deduplicated).</summary>
         protected void NoteViz(string line)
@@ -287,6 +288,18 @@ namespace VRTasks
             }
             string text = sb.ToString();
             if (m_Hud.text != text) m_Hud.text = text;
+
+            // Supplementary video: log the timeline and keep the HUD out of the recording (labels are added in post).
+            if (VideoCapture.Recording)
+            {
+                VideoCapture.Log(TaskName, trialIndex + 1, Cond, SubtaskLabel(phase), m_VizNotes);
+                if (m_HudRoot.gameObject.activeSelf) { m_HudRoot.gameObject.SetActive(false); m_HudHiddenForVideo = true; }
+            }
+            else if (m_HudHiddenForVideo)
+            {
+                m_HudRoot.gameObject.SetActive(true);
+                m_HudHiddenForVideo = false;
+            }
 
             // Fit the backing card to the text (local bounds of the text, which sits at the HUD origin).
             var b = m_HudText.localBounds;
